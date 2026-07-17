@@ -35,6 +35,15 @@ struct Bomb {
 
     #[serde(default)]
     spotify: String,
+
+    #[serde(default)]
+    deezer: String,
+
+    #[serde(default)]
+    apple_music: String,
+
+    #[serde(default)]
+    preview_url: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -292,11 +301,33 @@ fn high_resolution_artwork(
     artwork_url
         .replace(
             "100x100bb",
-            "1200x1200bb",
+            "2000x2000bb",
         )
         .replace(
             "100x100-75",
-            "1200x1200-75",
+            "2000x2000-75",
+        )
+        .replace(
+            "100x100",
+            "2000x2000",
+        )
+}
+
+fn high_resolution_spotify_artwork(
+    artwork_url: &str,
+) -> String {
+    artwork_url
+        .replace(
+            "ab67616d00004851",
+            "ab67616d0000b273",
+        )
+        .replace(
+            "ab67616d00001e02",
+            "ab67616d0000b273",
+        )
+        .replace(
+            "ab67616d0000b273",
+            "ab67616d0000b273",
         )
 }
 
@@ -312,6 +343,10 @@ fn normalize_for_comparison(value: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn normalize_for_matching(value: &str) -> String {
+    normalize_for_comparison(value)
 }
 
 fn matching_score(
@@ -469,10 +504,182 @@ fn enrich_with_itunes(
     }
 }
 
+async fn resolve_redirected_url(
+    client: &reqwest::Client,
+    original_url: &str,
+    service_name: &str,
+) -> Result<String, String> {
+    let response = client
+        .get(original_url)
+        .send()
+        .await
+        .map_err(|error| {
+            format!(
+                "Impossible d’ouvrir le lien court {service_name} : {error}"
+            )
+        })?;
+
+    let status = response.status();
+
+    if !status.is_success() {
+        return Err(format!(
+            "Le lien court {service_name} a renvoyé l’erreur HTTP {status}."
+        ));
+    }
+
+    let resolved_url =
+        response.url().to_string();
+
+    if resolved_url.trim().is_empty() {
+        return Err(format!(
+            "Impossible de déterminer l’adresse finale du lien {service_name}."
+        ));
+    }
+
+    Ok(resolved_url)
+}
+
+fn url_hostname(original_url: &str) -> String {
+    Url::parse(original_url)
+        .ok()
+        .and_then(|url| {
+            url.host_str().map(str::to_string)
+        })
+        .unwrap_or_default()
+        .trim_start_matches("www.")
+        .to_lowercase()
+}
+
+
+fn songlink_platform_url(
+    response: &serde_json::Value,
+    platform_name: &str,
+) -> String {
+    response
+        .get("linksByPlatform")
+        .and_then(|platforms| {
+            platforms.get(platform_name)
+        })
+        .and_then(|platform| {
+            platform.get("url")
+        })
+        .and_then(|url| url.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
+fn preferred_songlink_lookup_url(
+    imported_track: &ImportedTrack,
+) -> &str {
+    if !imported_track.links.spotify.trim().is_empty() {
+        return imported_track.links.spotify.trim();
+    }
+
+    if !imported_track.links.deezer.trim().is_empty() {
+        return imported_track.links.deezer.trim();
+    }
+
+    if !imported_track
+        .links
+        .apple_music
+        .trim()
+        .is_empty()
+    {
+        return imported_track.links.apple_music.trim();
+    }
+
+    imported_track.original_url.trim()
+}
+
+async fn enrich_links_with_songlink(
+    client: &reqwest::Client,
+    imported_track: &mut ImportedTrack,
+) {
+    let lookup_url =
+        preferred_songlink_lookup_url(imported_track)
+            .to_string();
+
+    if lookup_url.is_empty() {
+        return;
+    }
+
+    let response = match client
+        .get(
+            "https://api.song.link/v1-alpha.1/links",
+        )
+        .query(&[
+            ("url", lookup_url.as_str()),
+            ("userCountry", "FR"),
+        ])
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(_) => return,
+    };
+
+    if !response.status().is_success() {
+        return;
+    }
+
+    let songlink_data =
+        match response.json::<serde_json::Value>().await {
+            Ok(songlink_data) => songlink_data,
+            Err(_) => return,
+        };
+
+    let spotify_url =
+        songlink_platform_url(
+            &songlink_data,
+            "spotify",
+        );
+
+    let deezer_url =
+        songlink_platform_url(
+            &songlink_data,
+            "deezer",
+        );
+
+    let apple_music_url =
+        songlink_platform_url(
+            &songlink_data,
+            "appleMusic",
+        );
+
+    if !spotify_url.is_empty() {
+        imported_track.links.spotify = spotify_url;
+    }
+
+    if !deezer_url.is_empty() {
+        imported_track.links.deezer = deezer_url;
+    }
+
+    if !apple_music_url.is_empty() {
+        imported_track.links.apple_music =
+            apple_music_url;
+    }
+}
+
 async fn import_spotify_track(
     client: &reqwest::Client,
     original_url: &str,
 ) -> Result<ImportedTrack, String> {
+    let hostname =
+        url_hostname(original_url);
+
+    let metadata_url =
+        if hostname == "spotify.link" {
+            resolve_redirected_url(
+                client,
+                original_url,
+                "Spotify",
+            )
+            .await?
+        } else {
+            original_url.to_string()
+        };
+
     let spotify_data: SpotifyOEmbedResponse =
         get_json(
             client,
@@ -480,7 +687,12 @@ async fn import_spotify_track(
                 .get(
                     "https://open.spotify.com/oembed",
                 )
-                .query(&[("url", original_url)]),
+                .query(&[
+                    (
+                        "url",
+                        metadata_url.as_str(),
+                    ),
+                ]),
             "Spotify",
         )
         .await?;
@@ -498,11 +710,14 @@ async fn import_spotify_track(
         artist: spotify_data.author_name,
         title: spotify_data.title,
         year: String::new(),
-        cover_url: spotify_data.thumbnail_url,
+        cover_url:
+            high_resolution_spotify_artwork(
+                &spotify_data.thumbnail_url,
+            ),
         preview_url: String::new(),
 
         links: ImportedTrackLinks {
-            spotify: original_url.to_string(),
+            spotify: metadata_url.clone(),
             ..ImportedTrackLinks::default()
         },
     };
@@ -567,8 +782,26 @@ async fn import_deezer_track(
     client: &reqwest::Client,
     original_url: &str,
 ) -> Result<ImportedTrack, String> {
+    let resolved_url =
+        match extract_deezer_track_id(
+            original_url,
+        ) {
+            Ok(_) => original_url.to_string(),
+
+            Err(_) => {
+                resolve_redirected_url(
+                    client,
+                    original_url,
+                    "Deezer",
+                )
+                .await?
+            }
+        };
+
     let track_id =
-        extract_deezer_track_id(original_url)?;
+        extract_deezer_track_id(
+            &resolved_url,
+        )?;
 
     let endpoint =
         format!(
@@ -719,8 +952,25 @@ async fn import_apple_track(
     client: &reqwest::Client,
     original_url: &str,
 ) -> Result<ImportedTrack, String> {
+    let hostname =
+        url_hostname(original_url);
+
+    let metadata_url =
+        if hostname == "apple.co" {
+            resolve_redirected_url(
+                client,
+                original_url,
+                "Apple Music",
+            )
+            .await?
+        } else {
+            original_url.to_string()
+        };
+
     let track_id =
-        extract_apple_track_id(original_url)?;
+        extract_apple_track_id(
+            &metadata_url,
+        )?;
 
     let response: ItunesResponse = get_json(
         client,
@@ -791,7 +1041,7 @@ async fn import_apple_track(
             apple_music: apple_track
                 .track_view_url
                 .unwrap_or_else(|| {
-                    original_url.to_string()
+                    metadata_url.clone()
                 }),
 
             ..ImportedTrackLinks::default()
@@ -1192,36 +1442,47 @@ async fn import_track_metadata(
 
     let client = create_http_client()?;
 
-    match platform.as_str() {
-        "spotify" => {
-            import_spotify_track(
-                &client,
-                &clean_url,
-            )
-            .await
-        }
+    let mut imported_track =
+        match platform.as_str() {
+            "spotify" => {
+                import_spotify_track(
+                    &client,
+                    &clean_url,
+                )
+                .await?
+            }
 
-        "deezer" => {
-            import_deezer_track(
-                &client,
-                &clean_url,
-            )
-            .await
-        }
+            "deezer" => {
+                import_deezer_track(
+                    &client,
+                    &clean_url,
+                )
+                .await?
+            }
 
-        "appleMusic" => {
-            import_apple_track(
-                &client,
-                &clean_url,
-            )
-            .await
-        }
+            "appleMusic" => {
+                import_apple_track(
+                    &client,
+                    &clean_url,
+                )
+                .await?
+            }
 
-        _ => Err(
-            "Plateforme musicale non prise en charge."
-                .to_string(),
-        ),
-    }
+            _ => {
+                return Err(
+                    "Plateforme musicale non prise en charge."
+                        .to_string(),
+                );
+            }
+        };
+
+    enrich_links_with_songlink(
+        &client,
+        &mut imported_track,
+    )
+    .await;
+
+    Ok(imported_track)
 }
 
 #[tauri::command]

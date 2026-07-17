@@ -149,6 +149,14 @@ function App() {
           id:
             bomb.id ||
             crypto.randomUUID(),
+          spotify:
+            bomb.spotify || "",
+          deezer:
+            bomb.deezer || "",
+          appleMusic:
+            bomb.appleMusic || "",
+          previewUrl:
+            bomb.previewUrl || "",
         }));
 
       const generatedMissingIds =
@@ -361,9 +369,37 @@ function App() {
     setImportModalOpen(false);
   }
 
-  function handleImportedBomb(
+  async function handleImportedBomb(
     importedBomb: ImportedBomb,
   ) {
+    if (!projectPath) {
+      throw new Error(
+        "Aucun projet FishBomb n’est sélectionné.",
+      );
+    }
+
+    const remoteCoverUrl =
+      importedBomb.coverUrl.trim();
+
+    if (!remoteCoverUrl) {
+      throw new Error(
+        "Aucune pochette n’a été trouvée pour ce morceau.",
+      );
+    }
+
+    const localCoverPath =
+      await invoke<string>(
+        "download_cover",
+        {
+          projectPath,
+          coverUrl: remoteCoverUrl,
+          artist:
+            importedBomb.artist.trim(),
+          title:
+            importedBomb.title.trim(),
+        },
+      );
+
     const newBombId =
       crypto.randomUUID();
 
@@ -375,10 +411,15 @@ function App() {
         importedBomb.title.trim(),
       year:
         importedBomb.year.trim(),
-      cover:
-        importedBomb.coverUrl.trim(),
+      cover: localCoverPath,
       spotify:
         importedBomb.links.spotify.trim(),
+      deezer:
+        importedBomb.links.deezer.trim(),
+      appleMusic:
+        importedBomb.links.appleMusic.trim(),
+      previewUrl:
+        importedBomb.previewUrl.trim(),
     };
 
     setBombs((currentBombs) => [
@@ -998,6 +1039,79 @@ function App() {
                           )
                         }
                         placeholder="https://open.spotify.com/..."
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label htmlFor="deezer">
+                        Lien Deezer
+                      </label>
+
+                      <input
+                        id="deezer"
+                        type="url"
+                        value={
+                          selectedBomb.deezer
+                        }
+                        onChange={(
+                          event,
+                        ) =>
+                          updateSelectedBomb(
+                            "deezer",
+                            event.target
+                              .value,
+                          )
+                        }
+                        placeholder="https://www.deezer.com/..."
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label htmlFor="appleMusic">
+                        Lien Apple Music
+                      </label>
+
+                      <input
+                        id="appleMusic"
+                        type="url"
+                        value={
+                          selectedBomb.appleMusic
+                        }
+                        onChange={(
+                          event,
+                        ) =>
+                          updateSelectedBomb(
+                            "appleMusic",
+                            event.target
+                              .value,
+                          )
+                        }
+                        placeholder="https://music.apple.com/..."
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label htmlFor="previewUrl">
+                        Lien de l’extrait
+                        audio
+                      </label>
+
+                      <input
+                        id="previewUrl"
+                        type="url"
+                        value={
+                          selectedBomb.previewUrl
+                        }
+                        onChange={(
+                          event,
+                        ) =>
+                          updateSelectedBomb(
+                            "previewUrl",
+                            event.target
+                              .value,
+                          )
+                        }
+                        placeholder="https://..."
                       />
                     </div>
 

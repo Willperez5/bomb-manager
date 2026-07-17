@@ -5,4 +5,7 @@ export type Bomb = {
   year: string;
   cover: string;
   spotify: string;
+  deezer: string;
+  appleMusic: string;
+  previewUrl: string;
 };

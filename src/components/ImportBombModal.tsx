@@ -24,14 +24,15 @@ type ImportBombModalProps = {
   onClose: () => void;
   onImport: (
     importedBomb: ImportedBomb,
-  ) => void;
+  ) => Promise<void>;
 };
 
 type ImportState =
   | "idle"
   | "analyzing"
   | "loading"
-  | "preview";
+  | "preview"
+  | "saving";
 
 function ImportBombModal({
   isOpen,
@@ -224,13 +225,26 @@ function ImportBombModal({
       }, 550);
   }
 
-  function confirmImport() {
+  async function confirmImport() {
     if (!importedBomb) {
       return;
     }
 
-    onImport(importedBomb);
-    resetModal();
+    setValidationError("");
+    updateImportState("saving");
+
+    try {
+      await onImport(importedBomb);
+      resetModal();
+    } catch (importError) {
+      const errorMessage =
+        importError instanceof Error
+          ? importError.message
+          : String(importError);
+
+      setValidationError(errorMessage);
+      updateImportState("preview");
+    }
   }
 
   function restartImport() {
@@ -314,7 +328,8 @@ function ImportBombModal({
 
   const isBusy =
     importState === "analyzing" ||
-    importState === "loading";
+    importState === "loading" ||
+    importState === "saving";
 
   const platformName =
     detectedPlatform?.name ?? "";
@@ -326,6 +341,10 @@ function ImportBombModal({
 
     if (importState === "loading") {
       return "Récupération du morceau…";
+    }
+
+    if (importState === "saving") {
+      return "Téléchargement de la pochette…";
     }
 
     if (importState === "preview") {
@@ -342,6 +361,10 @@ function ImportBombModal({
 
     if (importState === "loading") {
       return "Récupération du titre, de l’artiste, de la pochette et de l’extrait audio.";
+    }
+
+    if (importState === "saving") {
+      return "Bomb Manager copie la pochette dans le projet FishBomb.";
     }
 
     if (importState === "preview") {
@@ -383,9 +406,11 @@ function ImportBombModal({
             ? "🔍"
             : importState === "loading"
               ? "⬇️"
-              : importState === "preview"
-                ? "💣"
-                : "🎵"}
+              : importState === "saving"
+                ? "💾"
+                : importState === "preview"
+                  ? "💣"
+                  : "🎵"}
         </div>
 
         <h2 id="import-modal-title">
@@ -608,11 +633,31 @@ function ImportBombModal({
               </span>
             </div>
 
+            {validationError && (
+              <p
+                style={{
+                  marginTop: "14px",
+                  padding: "11px 13px",
+                  borderRadius: "10px",
+                  color: "var(--danger)",
+                  background:
+                    "rgba(255, 80, 80, 0.08)",
+                  border:
+                    "1px solid rgba(255, 80, 80, 0.22)",
+                  fontSize: "12px",
+                  lineHeight: 1.45,
+                }}
+              >
+                {validationError}
+              </p>
+            )}
+
             <div className="modal-actions">
               <button
                 className="modal-cancel-button"
                 type="button"
                 onClick={restartImport}
+                disabled={isBusy}
               >
                 Changer de lien
               </button>
@@ -621,8 +666,11 @@ function ImportBombModal({
                 className="modal-import-button"
                 type="button"
                 onClick={confirmImport}
+                disabled={isBusy}
               >
-                Ajouter au catalogue
+                {importState === "saving"
+                  ? "Téléchargement…"
+                  : "Ajouter au catalogue"}
               </button>
             </div>
           </div>
@@ -748,8 +796,8 @@ function ImportBombModal({
         )}
 
         <p className="modal-help">
-          V6.4 — ajout automatique de la
-          Bomb au catalogue.
+          V6.9 — recherche automatique
+          sur Spotify, Deezer et Apple Music.
         </p>
       </section>
     </div>
